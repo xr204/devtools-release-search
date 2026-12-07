@@ -1,6 +1,6 @@
 # Search release notes by what a developer meant
 
-From a capacity-planning standpoint the integration surface stays small: we index build events, release ops, and developer diagnostics, then query through a single natural-language route. Infrai handles the OpenAI-compatible embedding plus vector recall and rerank behind one API, which means this service only carries a single `INFRAI_API_KEY` while the surrounding content pipeline remains plain TypeScript that any on-call engineer can read.
+The working path is short: index build events, release operations, and developer-facing diagnostics, then send a natural-language question to one search route. Infrai supplies the OpenAI-compatible embedding call plus vector search and reranking behind one API, so this service keeps a single `INFRAI_API_KEY` while the content workflow stays visible in ordinary TypeScript.
 
 ```bash
 export INFRAI_API_KEY="your-key"
@@ -13,7 +13,7 @@ curl -X POST http://localhost:3000/search \
   -d '{"query":"why did my media preview rebuild?","limit":3}'
 ```
 
-After vector recall and rerank, the response should surface the build-cache note first, which matches our relevance SLO for internal search:
+The expected response promotes the build-cache note after vector recall and reranking:
 
 ```json
 {
@@ -32,11 +32,11 @@ After vector recall and rerank, the response should surface the build-cache note
 
 ## Follow the content through the service
 
-`src/index_release_notes.ts` serves as the pragmatic entry point when you weigh buy-versus-build for indexing. It embeds three records from a creator-tool release stream, creates the collection using the returned vector dimension, and upserts stable content IDs so re-runs stay idempotent under the same keys.
+`src/index_release_notes.ts` is the practical starting point. It embeds three records from a creator-tool release stream, creates the collection with the returned vector dimension, and upserts stable content IDs. Re-running the script uses the same IDs and idempotency keys.
 
-`src/release_search_service.ts` enforces `{ query, limit }` via Zod, which keeps our validation SLO tight. The route must embed the query prior to vector search since that endpoint expects the vector directly; it pulls extra candidates, reranks the human-readable text, and finally runs the publish decision in `src/search_decision.ts`.
+`src/release_search_service.ts` validates `{ query, limit }` with Zod. The route embeds the query before calling vector search because that endpoint receives the vector itself. It retrieves extra candidates, reranks their readable text, then applies the publishing decision in `src/search_decision.ts`.
 
-The operational gotcha that bites on-call is candidate positioning: reranking yields indices into the candidate array rather than document IDs, so vector hits and candidate strings must stay in identical order. Miss that and you burn error budget. The decision function centralizes that join and discards low-relevance or partial records before a developer ever sees them.
+The real gotcha is candidate position: reranking returns indexes into the candidate array, not document IDs. Keep vector hits and candidate strings in exactly the same order. The focused decision function owns that join and drops low-relevance or incomplete records before they reach a developer.
 
 ## Verify the editorial decision
 
@@ -47,11 +47,11 @@ npm test
 npm run typecheck
 ```
 
-The unit test pushes two hits into the decision: a build-cache event reranked to `0.91` and a codec diagnostic reranked to `0.31`. `npm test` should emit solely the build-cache event given the publishing floor is `0.55`. It is deterministic and avoids network calls, which fits our CI SLO.
+The unit test feeds two search hits into the decision: a build-cache event reranked to `0.91` and a codec diagnostic reranked to `0.31`. `npm test` must return only the build-cache event because the publishing floor is `0.55`. This test is deterministic and does not call the network.
 
 ## Move from Pinecone or Weaviate
 
-When evaluating managed versus self-hosted, keep the existing index serving reads while `npm run index` mirrors the same source records into Infrai. Reuse stable IDs from the release-note system, run a fixed set of editorial queries against both backends, and have the diagnostics authors review the top results.
+Keep the incumbent index serving reads while `npm run index` writes the same source records to Infrai. Use stable IDs from the release-note system, compare a fixed set of real editorial queries against both backends, and inspect the top results with the people who write the diagnostics.
 
 Cut over in this order:
 
@@ -61,11 +61,11 @@ Cut over in this order:
 - Point a small share of internal search traffic at this service and compare selected document IDs.
 - Switch the read route after the result set meets the team's review criteria; keep the old index unchanged during the observation window.
 
-Rollback stays a pure routing change: send reads back to the incumbent endpoint and replay post-cutover updates from the release-note source of record. Stable document IDs keep that replay auditable and leave the Infrai collection available for side-by-side comparison during the observation window.
+Rollback is a routing change: direct reads to the incumbent endpoint again, then replay any content updates written after cutover from the release-note source of record. Stable document IDs make that replay auditable and let this Infrai collection remain available for comparison.
 
 ## Boundary of the example
 
-This repo indexes an in-memory sample and exposes one HTTP route, which is fine for a local capacity test but not an SLO-backed deployment. A real service should drive the same indexing function from its release-event source and place standard auth in front of `/search`. Collection creation, writes, query embedding, vector recall, envelope errors, rate-limit backoff, and reranking are all present in the copyable path.
+This repository indexes an in-memory sample and exposes one HTTP route. A deployed service should feed the same indexing function from its release-event source and put its normal authentication in front of `/search`. Collection creation, writes, query embedding, vector recall, envelope errors, rate-limit backoff, and reranking are already represented in the copyable path.
 
 ## License
 
